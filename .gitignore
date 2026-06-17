@@ -3,3 +3,5 @@
 .codex
 .agents
 __pycache__
+*.xlsx
+cache

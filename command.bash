@@ -1,1 +1,1 @@
-python cvpr_paper_classifier.py -url https://cvpr.thecvf.com/Conferences/2025/AcceptedPapers -n 2 --proxy http://127.0.0.1:7890
+python cvpr_paper_classifier.py -url https://cvpr.thecvf.com/Conferences/2025/AcceptedPapers -n 40 --proxy http://127.0.0.1:7890

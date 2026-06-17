@@ -30,6 +30,7 @@ DEFAULT_MODEL = "gpt-5.5"
 class PaperCategory:
     title: str
     direction: str
+    category: str
     subdirection: str
 
 
@@ -52,7 +53,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Crawl all paper titles from a CVPR accepted papers page, classify each "
-            "paper into a research direction and subdirection with an LLM, and "
+            "paper into direction/category/subdirection labels with an LLM, and "
             "write summary/detail sheets to an XLSX file."
         )
     )
@@ -100,8 +101,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--label-language",
-        default="Chinese",
-        help="Language for direction and subdirection labels. Default: Chinese",
+        default="English",
+        help="Language for direction/category/subdirection labels. Default: English",
     )
     parser.add_argument(
         "--cache",
@@ -269,6 +270,7 @@ def load_cache(path: Path, enabled: bool) -> dict[str, dict[str, str]]:
     return {
         str(title): {
             "direction": str(value.get("direction", "")).strip(),
+            "category": str(value.get("category", "")).strip(),
             "subdirection": str(value.get("subdirection", "")).strip(),
         }
         for title, value in data.items()
@@ -354,17 +356,25 @@ def build_prompt(titles: list[str], label_language: str) -> list[dict[str, str]]
         {
             "role": "user",
             "content": (
-                "For each paper title below, infer two labels:\n"
-                "1. direction: a broad computer vision / machine learning research area.\n"
-                "2. subdirection: a more specific subarea.\n\n"
+                "For each paper title below, infer three hierarchical labels:\n"
+                "1. direction: the broad computer vision research direction, "
+                "for example 3D Reconstruction, Object Detection, Semantic Segmentation, "
+                "Video Understanding, Multimodal Learning, Generative Models, "
+                "Robotics/Vision-Language-Action.\n"
+                "2. category: a reusable, more specific task or technique family under "
+                "the direction, for example 3DGS, NeRF, SLAM, Human Pose Estimation, "
+                "Open-Vocabulary Detection, Diffusion Models, Vision-Language Models.\n"
+                "3. subdirection: the concrete fine-grained topic under the category."
                 "Rules:\n"
                 f"- Use {label_language} labels.\n"
-                "- Keep direction labels short, usually 2-6 words.\n"
-                "- Keep subdirection labels short, usually 2-8 words.\n"
+                "- Keep direction labels broad and reusable across many CVPR papers.\n"
+                "- Keep category labels moderately coarse; avoid making every paper a unique category.\n"
+                "- Keep subdirection labels specific, but still reusable for related papers.\n"
+                "- Prefer established CV terminology over title-specific phrases.\n"
                 "- Reuse the same label spelling for similar papers in this batch.\n"
                 "- Do not invent paper titles or omit any input title.\n"
                 "- Return JSON only, with this exact shape:\n"
-                '{"papers":[{"id":1,"title":"...","direction":"...","subdirection":"..."}]}\n\n'
+                '{"papers":[{"id":1,"title":"...","direction":"...","category":"...","subdirection":"..."}]}\n\n'
                 f"Paper titles:\n{numbered_titles}"
             ),
         },
@@ -400,13 +410,18 @@ def parse_llm_json(content: str) -> list[dict[str, str]]:
         if not isinstance(paper, dict):
             continue
         title = normalize_title(str(paper.get("title", "")))
-        direction = normalize_label(str(paper.get("direction", "")))
-        subdirection = normalize_label(str(paper.get("subdirection", "")))
-        if title and direction and subdirection:
+        raw_direction = str(paper.get("direction", "")).strip()
+        raw_category = str(paper.get("category", "")).strip()
+        raw_subdirection = str(paper.get("subdirection", "")).strip()
+        if title and raw_direction and raw_category and raw_subdirection:
+            direction = normalize_label(raw_direction)
+            category = normalize_label(raw_category)
+            subdirection = normalize_label(raw_subdirection)
             paper_id = parse_optional_int(paper.get("id"))
             parsed_item = {
                 "title": title,
                 "direction": direction,
+                "category": category,
                 "subdirection": subdirection,
             }
             if paper_id is not None:
@@ -630,6 +645,7 @@ def align_results_to_titles(
                 PaperCategory(
                     title=title,
                     direction="Uncategorized",
+                    category="Uncategorized",
                     subdirection="Uncategorized",
                 )
             )
@@ -638,6 +654,7 @@ def align_results_to_titles(
                 PaperCategory(
                     title=title,
                     direction=item["direction"],
+                    category=item["category"],
                     subdirection=item["subdirection"],
                 )
             )
@@ -672,11 +689,17 @@ def classify_titles(
 
     for title in titles:
         cached = cache.get(title)
-        if cached and cached.get("direction") and cached.get("subdirection"):
+        if (
+            cached
+            and cached.get("direction")
+            and cached.get("category")
+            and cached.get("subdirection")
+        ):
             categories.append(
                 PaperCategory(
                     title=title,
                     direction=normalize_label(cached["direction"]),
+                    category=normalize_label(cached["category"]),
                     subdirection=normalize_label(cached["subdirection"]),
                 )
             )
@@ -705,6 +728,7 @@ def classify_titles(
             categories.append(item)
             cache[item.title] = {
                 "direction": item.direction,
+                "category": item.category,
                 "subdirection": item.subdirection,
             }
         save_cache(cache_path, cache, cache_enabled)
@@ -716,18 +740,23 @@ def classify_titles(
 
 
 def make_summary_rows(categories: list[PaperCategory]) -> list[dict[str, Any]]:
-    subdirection_counts: Counter[tuple[str, str]] = Counter(
-        (item.direction, item.subdirection) for item in categories
+    subdirection_counts: Counter[tuple[str, str, str]] = Counter(
+        (item.direction, item.category, item.subdirection) for item in categories
     )
     return [
         {
             "Direction": direction,
+            "Category": category,
             "Subdirection": subdirection,
             "Num of Subdirection": count,
         }
-        for (direction, subdirection), count in sorted(
+        for (direction, category, subdirection), count in sorted(
             subdirection_counts.items(),
-            key=lambda item: (item[0][0].casefold(), item[0][1].casefold()),
+            key=lambda item: (
+                item[0][0].casefold(),
+                item[0][1].casefold(),
+                item[0][2].casefold(),
+            ),
         )
     ]
 
@@ -737,6 +766,7 @@ def make_detail_rows(categories: list[PaperCategory]) -> list[dict[str, Any]]:
         categories,
         key=lambda item: (
             item.direction.casefold(),
+            item.category.casefold(),
             item.subdirection.casefold(),
             item.title.casefold(),
         ),
@@ -744,6 +774,7 @@ def make_detail_rows(categories: list[PaperCategory]) -> list[dict[str, Any]]:
     return [
         {
             "Direction": item.direction,
+            "Category": item.category,
             "Subdirection": item.subdirection,
             "Title": item.title,
         }
