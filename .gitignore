@@ -1,0 +1,5 @@
+.env
+*.json
+.codex
+.agents
+__pycache__
