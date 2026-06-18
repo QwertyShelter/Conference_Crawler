@@ -23,6 +23,7 @@ from selectolax.parser import HTMLParser
 
 
 DEFAULT_TITLE_SELECTOR = "main table tbody tr td:nth-child(1)"
+# DEFAULT_TITLE_SELECTOR = "body > div:nth-of-type(3) dl dt a"
 DEFAULT_MODEL = "gpt-5.5"
 
 
