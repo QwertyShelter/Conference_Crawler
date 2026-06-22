@@ -9,7 +9,6 @@ import os
 import re
 import sys
 import time
-from tqdm import tqdm
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
