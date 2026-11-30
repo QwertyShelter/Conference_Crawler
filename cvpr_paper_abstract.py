@@ -333,8 +333,14 @@ def extract_paper_links(html: str, base_url: str, selector: str) -> list[PaperLi
     seen_urls: set[str] = set()
 
     for node in tree.css(selector):
-        title = normalize_text(node.text())
         href = node.attributes.get("href", "").strip()
+        title_node = node
+        if not href:
+            link = node.css_first("a")
+            if link is not None:
+                href = link.attributes.get("href", "").strip()
+                title_node = link
+        title = normalize_text(title_node.text())
         if not title or not href:
             continue
 
@@ -452,6 +458,47 @@ def crawl_abstracts(
             time.sleep(args.sleep)
 
     return papers
+
+
+def crawl_papers_from_url(
+    url: str,
+    *,
+    title_selector: str = DEFAULT_TITLE_SELECTOR,
+    abstract_selector: str = DEFAULT_ABSTRACT_SELECTOR,
+    timeout: float = 30.0,
+    proxy: str | None = None,
+    render: bool = False,
+    render_wait: float = 3.0,
+    sleep_seconds: float = 0.0,
+    limit: int | None = None,
+    cache_path: Path = Path(DEFAULT_CACHE),
+    cache_enabled: bool = True,
+    strict: bool = True,
+) -> list[PaperAbstract]:
+    """Fetch title links and abstracts for callers that need records in memory."""
+    args = argparse.Namespace(
+        timeout=timeout,
+        proxy=proxy,
+        render=render,
+        render_wait=render_wait,
+        abstract_selector=abstract_selector,
+        strict=strict,
+        sleep=sleep_seconds,
+        no_cache=not cache_enabled,
+        cache=str(cache_path),
+    )
+    apply_proxy_env(proxy)
+    with make_http_client(timeout=timeout, proxy=proxy) as client:
+        list_html = fetch_page(client, url, args=args, wait_selector=title_selector)
+        links = extract_paper_links(list_html, base_url=url, selector=title_selector)
+        if not links:
+            raise ValueError(
+                "No paper links found. Check --title-selector and make sure it "
+                "selects title links or rows containing title links."
+            )
+        if limit is not None:
+            links = links[:limit]
+        return crawl_abstracts(links=links, client=client, args=args)
 
 
 def make_detail_rows(papers: list[PaperAbstract]) -> list[dict[str, str]]:
